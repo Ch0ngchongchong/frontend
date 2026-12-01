@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { CardHead, Icon } from './ui.tsx'
 import type { Product } from '../api/products'
-import { currentUserId } from '../session'
+import { authorization, expireSession } from '../session'
 
 export type OrderLimit = {
   id: number
@@ -49,12 +49,13 @@ export function findOverLimits(
 }
 
 async function request(path = '', init?: RequestInit) {
-  const userId = currentUserId()
-  if (!userId) throw new Error('로그인이 필요해요')
+  const auth = authorization()
+  if (!auth) throw new Error('로그인이 필요해요')
   const response = await fetch(`${ENDPOINT}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+    headers: { 'Content-Type': 'application/json', Authorization: auth },
   })
+  if (response.status === 401) expireSession()
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     throw new Error(

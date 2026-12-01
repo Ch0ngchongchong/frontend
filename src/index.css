@@ -4291,6 +4291,46 @@ input {
   font-size: 14px;
 }
 
+.login-expired {
+  padding: calc(var(--space) * 1.5) calc(var(--space) * 2);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--accent-soft);
+  font-size: 16px;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space) * 2);
+}
+
+/* 고른 계정: 계정 버튼과 같은 모양, 오른쪽에 계정 바꾸기 */
+.login-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+  padding: calc(var(--space) * 2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-strong);
+}
+
+.login-selected .login-account-text {
+  flex: 1 1 160px;
+}
+
+.login-change {
+  min-height: 44px;
+  padding: 0 calc(var(--space) * 2);
+  font-size: 15px;
+}
+
+.login-submit {
+  width: 100%;
+}
+
 .access-denied {
   display: flex;
   flex-direction: column;
