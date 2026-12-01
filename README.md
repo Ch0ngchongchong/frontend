@@ -6,7 +6,7 @@
 
 브라우저의 `/api/*` 요청은 `next.config.js`의 rewrite로 배포 백엔드에 전달됩니다. 백엔드 주소는 이 파일에서 변경합니다. 로컬 백엔드를 별도로 실행할 필요는 없습니다.
 
-API 요청은 로그인한 계정의 사용자 ID를 `X-User-Id` 헤더로 보냅니다(아래 '로그인·역할별 메뉴'). 백엔드 DB에 해당 사용자가 있어야 합니다. 상품, 발주 작성·조회·승인·전달·취소, 명세서 업로드·판독 폴링, 입고 줄 수정·확정, 재고 조회는 `api/` 명세에 연결됩니다. 거래처는 아래 계약으로 서버를 요청하며 API가 없으면 빈 목록을 표시합니다. 달력·변경 이력·사장 승인/반려는 아직 실제 API가 없는 시안입니다.
+API 요청은 로그인한 계정의 사용자 ID를 `X-User-Id` 헤더로 보냅니다(아래 '로그인·역할별 메뉴'). 백엔드 DB에 해당 사용자가 있어야 합니다. 상품, 발주 작성·조회·승인·전달·취소, 명세서 업로드·판독 폴링, 입고 줄 수정·확정, 재고 조회는 `api/` 명세에 연결됩니다. 거래처는 서버에 `/suppliers`가 없어 목데이터를 메모리 저장소로 쓰는 시안입니다(아래 거래처 문단 참고). 달력·변경 이력·사장 승인/반려는 아직 실제 API가 없는 시안입니다.
 
 ## 렌더링 전략
 
@@ -15,7 +15,7 @@ API 요청은 로그인한 계정의 사용자 ID를 `X-User-Id` 헤더로 보�
 | `/login` | SSG | 역할 선택 화면. 로그인 상태면 원래 보려던 화면이나 역할별 첫 화면으로 이동 |
 | `/` | SSG + 클라이언트 상호작용 | 사장님 첫 화면. 빌드 시 홈 HTML 생성, 지도 드래그·팝오버는 hydration 후 동작 |
 | `/staff` | CSR | 직원 첫 화면(오늘 할 일). 휴대폰용 |
-| `/suppliers`, `/suppliers/[id]` | CSR·SWR 메모리 캐시 | 거래처 API 조회. 동적 ID 직접 접근 지원, 샘플·로컬 저장 없음 |
+| `/suppliers`, `/suppliers/[id]` | CSR·SWR 메모리 캐시 | 거래처 목데이터 조회(서버 없음). 동적 ID 직접 접근 지원 |
 | `/products`, `/orders` | 정적 화면 틀 + CSR·SWR 메모리 캐시 | 화면 이동은 백엔드 응답을 기다리지 않음. 재방문 시 기존 목록을 즉시 표시하고 백그라운드 갱신 |
 | `/upload`, `/inspection`, `/approval`, `/calendar`, `/history`, `/profile` | CSR (공통 프레임은 사전 렌더링) | 사진·브라우저 저장소·입력·스크롤 중심 화면은 클라이언트에서 로드 |
 
@@ -31,7 +31,7 @@ API 요청은 로그인한 계정의 사용자 ID를 `X-User-Id` 헤더로 보�
 
 금액 한도(R7, 백엔드 `feat/r7-quantity-limit-and-amount-alert` 계약): 발주 작성의 `금액 한도` 칸(선택, 원)을 `POST /purchase-orders` 본문의 `amount_alert_threshold`로 보냅니다. 비우면 `null`이고, 값은 1 이상의 정수여야 합니다(아니면 서버가 `INVALID_AMOUNT_ALERT_THRESHOLD`로 거절). 발주 응답의 `amount_alert_threshold`는 발주 상세에 표시합니다. 검수 응답의 `final_amount`(확정하면 반영될 금액)가 한도를 넘으면 서버가 `amount_over_limit: true`·`all_match: false`로 예외 건으로 분류하며, 입고 확인·예외 승인 화면은 이를 `금액 한도 초과` 예외 종류로 표시하고 최종 금액·한도·초과 금액을 보여 줍니다(한도 값은 `GET /purchase-orders/{id}`에서 읽음). 두 필드를 보내지 않는 서버에서는 표시하지 않습니다.
 
-거래처 계약은 `GET/POST /suppliers`, `PATCH/DELETE /suppliers/{id}`입니다. GET은 배열, POST/PATCH는 저장된 객체, DELETE는 204를 반환합니다. 필드는 `{ id, name, category, deliveryDays, orderCutoff, since }`이며 생성·수정에는 id를 제외합니다. 이름은 필수, 나머지 입력은 선택이며 since는 날짜 문자열입니다. 현재 배포 API에는 이 경로가 없어 오류와 빈 목록을 표시하고 저장 실패 시 입력을 유지합니다. 서버 성공 후에만 목록·홈 지도·연결 건수를 갱신합니다. 샘플 거래처·가짜 품목·주문 일정은 표시하지 않습니다.
+거래처는 PRD 5절·mvp-scope.md 밖의 시연용 화면이고 서버에 `/suppliers`가 없다(결정: 2026-12-01, 이슈 #49). `src/api/suppliers.ts`가 `src/mocks/sample.ts`의 `SUPPLIERS` 목데이터를 모듈 메모리 저장소로 들고 있으며, 조회·추가(`POST`)·수정(`PATCH`)·삭제(`DELETE`)를 서버 호출 없이 그 자리에서 처리한다. 필드는 `{ id, name, category, deliveryDays, orderCutoff, since }`이고 새로고침하면 초기 목데이터로 되돌아간다(영구 저장 아님). 실제 서버를 붙이기로 정하면 `api/suppliers.ts`만 `request()` 호출로 되돌리면 된다.
 
 발주 작성의 `상품 추가`는 입력 행을 추가하고 `−`는 해당 행을 삭제합니다(최소 1행 유지). 등록 상품 ID와 1 이상의 정수 수량으로 저장합니다. API는 단위를 받지 않으므로 기준 단위 수량만 전송합니다. 승인·전달·취소 후 목록과 상태별 건수를 갱신하고, 전달 완료 시 새 검수 건을 조회합니다.
 
