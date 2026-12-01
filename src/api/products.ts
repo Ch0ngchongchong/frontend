@@ -1,4 +1,4 @@
-import { currentUserId } from '../session'
+import { authorization, expireSession } from '../session'
 
 // 상품 API 호출 (API.md 항목 1 `POST /products`, 항목 1-2 `GET /products` / US-08 / F-01)
 // 필드 이름은 DATA-MODEL.md 상품 모델 그대로 쓴다.
@@ -6,7 +6,7 @@ import { currentUserId } from '../session'
 // Next.js의 rewrite가 개발·배포 환경 모두 /api를 백엔드로 전달한다.
 const API_BASE_URL = '/api'
 
-// 로그인한 사용자 ID를 X-User-Id 헤더로 보낸다 (src/session.ts).
+// 로그인 토큰을 Authorization: Bearer 헤더로 보낸다 (src/session.ts). 401이면 로그인 화면으로 돌아간다.
 
 export type Product = {
   id: number
@@ -41,8 +41,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const userId = currentUserId()
-  if (!userId) throw new ApiError('UNKNOWN_ERROR', '로그인이 필요해요')
+  const auth = authorization()
+  if (!auth) throw new ApiError('UNKNOWN_ERROR', '로그인이 필요해요')
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -50,13 +50,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
-        'X-User-Id': userId,
         ...init?.headers,
+        Authorization: auth,
       },
     })
   } catch {
     throw new ApiError('UNKNOWN_ERROR', '서버에 연결할 수 없어요')
   }
+  if (response.status === 401) expireSession()
 
   const body = await response.json().catch(() => null)
 

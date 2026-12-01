@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -105,6 +106,17 @@ export default function App({ children }: { children: ReactNode }) {
     if (target) void router.replace(target)
   }, [router, target])
 
+  // 로그아웃하거나 토큰이 만료(401)되면 앞 사용자의 매장 데이터와 판독 알림을 메모리에서 지운다.
+  const userId = session?.userId
+  const lastUserId = useRef(userId)
+  useEffect(() => {
+    if (lastUserId.current && lastUserId.current !== userId) {
+      resetReadingNotifications()
+      void mutate(() => true, undefined, { revalidate: false })
+    }
+    lastUserId.current = userId
+  }, [userId, mutate])
+
   // 직원 화면은 아래 탭이 있어 알림 위치 등을 바꾼다 (CSS: body[data-role])
   const role = session?.role
   useEffect(() => {
@@ -129,12 +141,8 @@ export default function App({ children }: { children: ReactNode }) {
     setProfile: (next) => {
       if (session) saveProfile(session.userId, next)
     },
-    signOut: () => {
-      logout()
-      resetReadingNotifications()
-      // 앞 사용자의 매장 데이터를 메모리에서 지운다.
-      void mutate(() => true, undefined, { revalidate: false })
-    },
+    // 메모리 정리는 위의 사용자 변경 효과가 맡는다.
+    signOut: logout,
   }
 
   const visiblePath = pendingPath ?? router.pathname
