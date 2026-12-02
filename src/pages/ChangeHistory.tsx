@@ -1,49 +1,55 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CardHead, Icon, PageHeader, Pill } from '../components/ui.tsx'
 import {
   useInspections,
   useInspectionHistory,
+  useInspectionMetrics,
   useReadingLogs,
   type HistoryEntryRaw,
+  type HistoryValue,
+  type InspectionMetrics,
 } from '../api/inspections'
 import { useProducts } from '../api/workspace'
 import type { Product } from '../api/products'
-import {
-  computeReadingAccuracy,
-  FIXED_LINE_TARGET,
-  UNMEASURED_FIELDS,
-  type ReadingAccuracy,
-} from '../readingAccuracy'
 
 // 변경 이력 (사장님) 화면 (PRD 5절 / US-07 / F-07)
 // 입고 검수 건별 변경자·시각·이전 값·새 값을 시간순으로 보여 준다. 조회만, 수정·삭제 불가
 
-const ACTION_LABELS: Record<string, string> = {
-  승인: '사장 승인',
-  재검수: '재검수 시작',
-  '직원 줄 추가': '직원이 추가한 줄',
+// 서버 kind를 화면 말로 (kind와 값 모양은 api/inspections.ts)
+const KIND_LABELS: Record<string, string> = {
+  '판독 원본': '판독',
+  '직원 수정': '줄 수정',
+  '직원 확정': '확정',
+  approve: '사장 승인',
+  reject: '반려',
+  'cancel-confirmation': '확정 취소',
+  reinspect: '재검수 시작',
+  close: '검수 종료',
 }
 
-// 이력의 field를 화면 말로 (서버 계약은 api/inspections.ts)
-const FIELD_LABELS: Record<string, string> = {
-  status: '상태',
-  document: '명세서',
-  exception_photo: '예외 사진',
-  result: '확정 결과',
-  exception_reason: '예외 사유',
-  reject_reason: '반려 사유',
-  summary: '명세서 합계',
-  'summary checked': '합계 확인',
-}
+// 상태가 바뀌는 이력: old { status }, new { status, reason }
+const STATUS_KINDS = new Set([
+  '직원 확정',
+  'approve',
+  'reject',
+  'cancel-confirmation',
+  'reinspect',
+  'close',
+])
 
 const LINE_FIELD_LABELS: Record<string, string> = {
   product_id: '품목',
   quantity: '수량',
   unit: '단위',
+  unit_price: '단가',
+  amount: '금액',
   damaged: '파손',
   checked: '확인',
   manual_base_quantity: '기준 수량',
 }
+
+// 직원이 고친 줄 비율 목표 (topic-selection 4-4 ③)
+const FIXED_LINE_TARGET = 0.1
 
 function errorMessage(error: unknown) {
   return error instanceof Error
@@ -58,20 +64,16 @@ function formatAt(iso: string) {
   return `${date.getMonth() + 1}월 ${date.getDate()}일 ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-// 값은 문자열로 온다. 숫자·객체는 JSON이라 풀어 보고, 안 풀리면 글자 그대로 쓴다
-function parseValue(value: string | null): unknown {
-  if (value === null) return null
-  try {
-    return JSON.parse(value)
-  } catch {
-    return value
-  }
-}
-
 function showValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '-'
   if (typeof value === 'boolean') return value ? '예' : '아니요'
-  if (typeof value === 'object') return JSON.stringify(value)
+  if (typeof value === 'object')
+    return (
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== null && item !== undefined)
+        .map(([key, item]) => `${key} ${showValue(item)}`)
+        .join(' · ') || '-'
+    )
   return String(value)
 }
 
@@ -83,64 +85,88 @@ function productLabel(products: Product[], value: unknown) {
     : `상품 #${String(value)}`
 }
 
-// 판독·직원 줄 추가의 새 값 `{ name, quantity, unit, ... }`
-function lineSummary(value: unknown) {
-  if (!value || typeof value !== 'object') return showValue(value)
-  const line = value as Record<string, unknown>
-  const unit = line.unit ? ` ${String(line.unit)}` : ''
-  return `${showValue(line.name)} · 수량 ${showValue(line.quantity)}${unit}`
+function quantityLabel(value: HistoryValue) {
+  const unit = value?.unit ? ` ${String(value.unit)}` : ''
+  return `수량 ${showValue(value?.quantity)}${unit}`
 }
 
-function toTimelineEntry(entry: HistoryEntryRaw, products: Product[]) {
+function toTimelineEntry(
+  entry: HistoryEntryRaw,
+  products: Product[],
+  // 줄 id → 줄 번호 (`직원 수정` 이력은 줄 id만 남긴다)
+  lineNos: Map<number, number>,
+) {
   const base = {
     at: formatAt(entry.changed_at),
-    by: `사용자 #${entry.changed_by ?? '-'}`,
-    kind: ACTION_LABELS[entry.action] ?? entry.action,
+    by: entry.changed_by === null ? '시스템' : `사용자 #${entry.changed_by}`,
+    kind: KIND_LABELS[entry.kind] ?? entry.kind,
   }
-  const old = parseValue(entry.old_value)
-  const next = parseValue(entry.new_value)
-  const field = entry.field ?? ''
+  const old = entry.old_value
+  const next = entry.new_value
+  const lineName = (lineId: unknown) => {
+    const no = lineNos.get(Number(lineId))
+    return no === undefined ? `줄 #${String(lineId)}` : `${no}행`
+  }
 
-  const lineField = /^line (\d+) (.+)$/.exec(field)
-  if (lineField) {
-    const [, no, name] = lineField
+  if (entry.kind === '판독 원본') {
+    return {
+      ...base,
+      field: `${showValue(next?.line_no)}행`,
+      oldValue: '-',
+      newValue: `${showValue(next?.name)} · ${quantityLabel(next)}`,
+    }
+  }
+  if (entry.kind === '직원이 추가한 줄') {
+    return {
+      ...base,
+      field: `${showValue(next?.line_no)}행`,
+      oldValue: '-',
+      newValue: `${productLabel(products, next?.product_id)} · ${quantityLabel(next)}`,
+    }
+  }
+  if (entry.kind === '직원 수정') {
+    const values = next ?? old ?? {}
+    const name = Object.keys(values).find((key) => key !== 'line_id') ?? ''
     const isProduct = name === 'product_id'
     return {
       ...base,
-      field: `${no}행 ${LINE_FIELD_LABELS[name] ?? name}`,
-      oldValue: isProduct ? productLabel(products, old) : showValue(old),
-      newValue: isProduct ? productLabel(products, next) : showValue(next),
+      field: `${lineName(values.line_id)} ${LINE_FIELD_LABELS[name] ?? name}`,
+      oldValue: isProduct
+        ? productLabel(products, old?.[name])
+        : showValue(old?.[name]),
+      newValue: isProduct
+        ? productLabel(products, next?.[name])
+        : showValue(next?.[name]),
     }
   }
-  const line = /^line (\d+)$/.exec(field)
-  if (line) {
+  if (entry.kind === '재고 반영') {
     return {
       ...base,
-      field: `${line[1]}행`,
+      field: `${productLabel(products, next?.product_id)} 재고`,
       oldValue: '-',
-      newValue: lineSummary(next),
+      newValue: `+${showValue(next?.quantity)}`,
     }
   }
-  const inventory = /^inventory (.+)$/.exec(field)
-  if (inventory) {
-    const product = products.find((item) => item.product_code === inventory[1])
+  if (STATUS_KINDS.has(entry.kind)) {
+    const reason = next?.reason ? ` (사유: ${String(next.reason)})` : ''
     return {
       ...base,
-      field: `${inventory[1]}${product?.name ? ` · ${product.name}` : ''} 재고`,
-      oldValue: showValue(old),
-      newValue: showValue(next),
+      field: '상태',
+      oldValue: showValue(old?.status),
+      newValue: `${showValue(next?.status)}${reason}`,
     }
   }
-  // 예전 이력은 field가 없고 값이 통째로 JSON이다
   return {
     ...base,
-    field: entry.field === null ? base.kind : (FIELD_LABELS[field] ?? field),
+    field: base.kind,
     oldValue: showValue(old),
     newValue: showValue(next),
   }
 }
 
 const percent = (ratio: number) => Math.round(ratio * 100)
+const percentText = (ratio: number | null) =>
+  ratio === null ? '—' : String(percent(ratio))
 
 function formatDuration(seconds: number) {
   const total = Math.round(seconds)
@@ -156,71 +182,86 @@ function formatDuration(seconds: number) {
   ] as const
 }
 
-// 판독 정확도 (US-07 인수 조건). 계산 방법은 readingAccuracy.ts
+const ACCURACY_FIELDS = ['품목', '수량', '단위', '단가', '금액'] as const
+
+// 판독 정확도 (US-07 인수 조건). 서버 `/inspections/{id}/metrics`가 계산한 값을 보여 준다
 function AccuracySection({
   inspectionId,
-  accuracy,
+  metrics,
+  error,
 }: {
   inspectionId: number
-  accuracy: ReadingAccuracy | null
+  metrics: InspectionMetrics | undefined
+  error: unknown
 }) {
-  if (!accuracy) {
+  const head = (note?: string, right?: ReactNode) => (
+    <CardHead
+      id="accuracy-title"
+      icon={<Icon name="review" />}
+      title={`검수 #${inspectionId} 판독 정확도`}
+      note={note}
+      right={right}
+    />
+  )
+  if (error || !metrics || metrics.line_count === 0) {
     return (
       <section className="card" aria-labelledby="accuracy-title">
-        <CardHead
-          id="accuracy-title"
-          icon={<Icon name="review" />}
-          title={`검수 #${inspectionId} 판독 정확도`}
-        />
-        <div className="empty-state">
-          <p>판독 원본 기록이 없어 정확도를 계산할 수 없어요</p>
-        </div>
+        {head()}
+        {error ? (
+          <p className="field-error" role="alert">
+            {errorMessage(error)}
+          </p>
+        ) : (
+          <div className="empty-state">
+            <p>
+              {metrics
+                ? '판독된 줄이 없어 정확도를 계산할 수 없어요'
+                : '정확도를 불러오는 중이에요'}
+            </p>
+          </div>
+        )}
       </section>
     )
   }
 
-  const overTarget = accuracy.fixedRatio > FIXED_LINE_TARGET
+  const lineCount = metrics.line_count
+  const corrected = metrics.corrected_line_ratio
+  const added = metrics.added_line_ratio
+  const overTarget = corrected !== null && corrected > FIXED_LINE_TARGET
+  const seconds = metrics.upload_to_confirm_seconds
   return (
     <>
       <section className="card" aria-labelledby="accuracy-title">
-        <CardHead
-          id="accuracy-title"
-          icon={<Icon name="review" />}
-          title={`검수 #${inspectionId} 판독 정확도`}
-          note={
-            accuracy.confirmedAt === null
-              ? '직원이 아직 확정하지 않아 값이 바뀔 수 있어요'
-              : '판독 원본값과 직원 확정값을 칸별로 비교했어요'
-          }
-          right={<span className="chip">판독 {accuracy.readLines}줄</span>}
-        />
+        {head(
+          seconds === null
+            ? '직원이 아직 확정하지 않아 값이 바뀔 수 있어요'
+            : '판독 원본값과 직원이 확인한 값을 칸별로 비교했어요',
+          <span className="chip">{lineCount}줄</span>,
+        )}
         <ul className="accuracy-fields">
-          {accuracy.fields.map((field) => (
-            <li key={field.key} className="accuracy-field">
-              <span className="accuracy-field-label">{field.label}</span>
-              <div
-                className="bar-meter"
-                role="img"
-                aria-label={`${field.label} 정확도 ${percent(field.ratio)}%`}
-              >
-                <span style={{ width: `${field.ratio * 100}%` }} />
-              </div>
-              <span className="accuracy-field-value">
-                {percent(field.ratio)}%
-              </span>
-              <span className="accuracy-field-sub">
-                {accuracy.readLines}줄 중 {field.correct}줄 그대로
-              </span>
-            </li>
-          ))}
-          <li className="accuracy-field is-unmeasured">
-            <span className="accuracy-field-label">
-              {UNMEASURED_FIELDS.join('·')}
-            </span>
-            <span className="accuracy-field-sub">
-              직원이 고칠 수 없는 칸이라 재지 않아요
-            </span>
-          </li>
+          {ACCURACY_FIELDS.map((label) => {
+            const ratio = metrics.field_accuracy[label]
+            return (
+              <li key={label} className="accuracy-field">
+                <span className="accuracy-field-label">{label}</span>
+                <div
+                  className="bar-meter"
+                  role="img"
+                  aria-label={`${label} 정확도 ${percentText(ratio)}%`}
+                >
+                  <span style={{ width: `${(ratio ?? 0) * 100}%` }} />
+                </div>
+                <span className="accuracy-field-value">
+                  {percentText(ratio)}%
+                </span>
+                <span className="accuracy-field-sub">
+                  {ratio === null
+                    ? '계산할 수 없어요'
+                    : `${lineCount}줄 중 ${Math.round(ratio * lineCount)}줄 그대로`}
+                </span>
+              </li>
+            )
+          })}
         </ul>
       </section>
 
@@ -233,12 +274,13 @@ function AccuracySection({
             </span>
           </div>
           <p className="stat-value">
-            {percent(accuracy.fixedRatio)}
+            {percentText(corrected)}
             <small>%</small>
           </p>
           <p className={`stat-sub${overTarget ? ' is-warning' : ''}`}>
-            판독 {accuracy.readLines}줄 중 {accuracy.fixedLines}줄 · 목표{' '}
-            {percent(FIXED_LINE_TARGET)}% 이하
+            {corrected !== null &&
+              `${lineCount}줄 중 ${Math.round(corrected * lineCount)}줄 · `}
+            목표 {percent(FIXED_LINE_TARGET)}% 이하
             {overTarget && ' (넘었어요)'}
           </p>
         </article>
@@ -250,12 +292,13 @@ function AccuracySection({
             </span>
           </div>
           <p className="stat-value">
-            {percent(accuracy.missingRatio)}
+            {percentText(added)}
             <small>%</small>
           </p>
           <p className="stat-sub">
-            전체 {accuracy.readLines + accuracy.addedLines}줄 중 직원 추가{' '}
-            {accuracy.addedLines}줄
+            {added === null
+              ? '계산할 수 없어요'
+              : `${lineCount}줄 중 직원 추가 ${Math.round(added * lineCount)}줄`}
           </p>
         </article>
         <article className="card stat">
@@ -266,9 +309,9 @@ function AccuracySection({
             </span>
           </div>
           <p className="stat-value">
-            {accuracy.elapsedSeconds === null
+            {seconds === null
               ? '—'
-              : formatDuration(accuracy.elapsedSeconds).map(([n, unit]) => (
+              : formatDuration(seconds).map(([n, unit]) => (
                   <span key={unit}>
                     {n}
                     <small>{unit}</small>{' '}
@@ -276,9 +319,9 @@ function AccuracySection({
                 ))}
           </p>
           <p className="stat-sub">
-            {accuracy.uploadedAt && accuracy.confirmedAt
-              ? `${formatAt(accuracy.uploadedAt)} → ${formatAt(accuracy.confirmedAt)}`
-              : '아직 직원이 확정하지 않았어요'}
+            {seconds === null
+              ? '아직 직원이 확정하지 않았어요'
+              : '명세서를 올린 때부터 마지막 확정까지'}
           </p>
         </article>
       </section>
@@ -304,6 +347,8 @@ function ChangeHistory() {
   const { data: historyData, error: historyError } =
     useInspectionHistory(selectedId)
   const { data: readingLogs } = useReadingLogs(selectedId)
+  const { data: metrics, error: metricsError } =
+    useInspectionMetrics(selectedId)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ left: false, right: false })
@@ -423,12 +468,17 @@ function ChangeHistory() {
     readingLogs && readingLogs.length > 0
       ? readingLogs[readingLogs.length - 1]
       : null
-  const history = (historyData ?? []).map((entry) =>
-    toTimelineEntry(entry, products),
+  const lineNos = useMemo(
+    () =>
+      new Map(
+        (inspectionData ?? [])
+          .find((item) => item.id === selectedId)
+          ?.lines.map((line) => [line.id, line.line_no]) ?? [],
+      ),
+    [inspectionData, selectedId],
   )
-  const accuracy = useMemo(
-    () => (historyData ? computeReadingAccuracy(historyData) : null),
-    [historyData],
+  const history = (historyData ?? []).map((entry) =>
+    toTimelineEntry(entry, products, lineNos),
   )
 
   return (
@@ -553,8 +603,12 @@ function ChangeHistory() {
         </section>
       )}
 
-      {selectedId !== null && historyData && !historyError && (
-        <AccuracySection inspectionId={selectedId} accuracy={accuracy} />
+      {selectedId !== null && (
+        <AccuracySection
+          inspectionId={selectedId}
+          metrics={metrics}
+          error={metricsError}
+        />
       )}
 
       <section className="card" aria-labelledby="timeline-title">

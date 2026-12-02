@@ -1,4 +1,4 @@
-import type { InspectionLine } from './api/inspections'
+import { isStaffAddedLine, type InspectionLine } from './api/inspections'
 
 // 입고 확인 표에서 강조할 칸 (PRD 6절, DESIGN.md 입고 확인, US-03·US-04).
 // 서버는 아직 불확실한 값과 규칙 검증 결과를 보내지 않아서, 판독값(`read`)을 보고 화면에서 고른다.
@@ -55,7 +55,7 @@ export function checkLine(line: InspectionLine): LineChecks {
       add(field, `${particle(FIELD_LABEL[field], '이', '가')} 확실하지 않아요`)
   }
   // 직원이 추가한 줄은 직원이 일부러 비워 둔 것이라 읽지 못한 값으로 보지 않는다.
-  if (line.source !== 'staff') {
+  if (!isStaffAddedLine(line)) {
     for (const field of REQUIRED_READ) {
       if (line.read[field] === null)
         add(field, `${particle(FIELD_LABEL[field], '을', '를')} 읽지 못했어요`)
