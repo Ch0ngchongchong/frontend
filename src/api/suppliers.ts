@@ -1,47 +1,44 @@
 import useSWR from 'swr'
-import { SUPPLIERS } from '../mocks/sample'
+import { request } from './client'
 import { userKey } from '../session'
 
-// 거래처 화면은 PRD 5절·mvp-scope.md 밖의 시연용 화면이고, 서버에 /suppliers가 없다
-// (결정: 2026-12-01, 김가은 — 이슈 #49). 서버를 만들지는 다음 회의에서 다시 정하고,
-// 그때까지는 목데이터를 메모리 저장소로 써서 조회·추가·수정·삭제가 새로고침 전까지
-// 동작하게 한다. 서버 호출은 하지 않는다.
+// 거래처 API (백엔드 app/routers/suppliers.py). 이 API만 필드를 camelCase로 주고받는다.
+// - GET /suppliers: 내 매장 거래처 배열 (매장 사용자 누구나)
+// - POST /suppliers, PATCH /suppliers/{id}: 저장된 객체 (사장님만, 아니면 403)
+// - DELETE /suppliers/{id}: 204 (사장님만)
+// name 말고는 비어 있으면 서버가 null로 저장해 돌려준다. 폼에서 비운 칸은 ""로 보낸다.
+// (이슈 #49에서 목데이터로 되돌렸던 것을 백엔드 /suppliers 추가 뒤 다시 연결, 2026-12-02)
 
-export type Supplier = {
-  id: string | number
+export type SupplierInput = {
   name: string
   category: string
   deliveryDays: string
   orderCutoff: string
   since: string
 }
-export type SupplierInput = Omit<Supplier, 'id'>
+export type Supplier = {
+  id: number
+  name: string
+  category: string | null
+  deliveryDays: string | null
+  orderCutoff: string | null
+  since: string | null
+}
 export const supplierKey = () => ['suppliers', userKey()]
 
-let store: Supplier[] = SUPPLIERS.map((supplier) => ({ ...supplier }))
-let nextId = store.length + 1
-
 export function useSuppliers() {
-  return useSWR(supplierKey(), () => Promise.resolve(store), {
+  return useSWR(supplierKey(), () => request<Supplier[]>('/suppliers'), {
     revalidateOnMount: true,
   })
 }
 
 export function saveSupplier(id: Supplier['id'] | null, input: SupplierInput) {
-  if (id === null) {
-    const created: Supplier = { id: `local-${nextId++}`, ...input }
-    store = [...store, created]
-    return Promise.resolve(created)
-  }
-  store = store.map((item) =>
-    String(item.id) === String(id) ? { ...item, ...input } : item,
-  )
-  const updated = store.find((item) => String(item.id) === String(id))
-  if (!updated) return Promise.reject(new Error('거래처를 찾을 수 없어요'))
-  return Promise.resolve(updated)
+  return request<Supplier>(id === null ? '/suppliers' : `/suppliers/${id}`, {
+    method: id === null ? 'POST' : 'PATCH',
+    body: JSON.stringify(input),
+  })
 }
 
 export function deleteSupplier(id: Supplier['id']) {
-  store = store.filter((item) => String(item.id) !== String(id))
-  return Promise.resolve()
+  return request<void>(`/suppliers/${id}`, { method: 'DELETE' })
 }

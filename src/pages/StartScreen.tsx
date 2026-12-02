@@ -99,7 +99,10 @@ function SupplierLink() {
                   <span className="supplier-flyout-text">
                     <strong>{supplier.name}</strong>
                     <small>
-                      {supplier.category} · {supplier.deliveryDays} 배송
+                      {supplier.category || '분류 미등록'} ·{' '}
+                      {supplier.deliveryDays
+                        ? `${supplier.deliveryDays} 배송`
+                        : '배송 요일 미등록'}
                     </small>
                   </span>
                   <span className="chevron" aria-hidden="true">

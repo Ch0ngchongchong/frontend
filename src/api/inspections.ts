@@ -19,8 +19,6 @@ export type InspectionLine = {
   base_quantity: number | null
   order_quantity: number | null
   match_status: string
-  // 'staff'면 판독에 없던 줄을 직원이 추가한 것이다 (US-04). 서버가 보내지 않으면 판독 줄로 본다.
-  source?: 'ocr' | 'staff'
   // 판독이 확신하지 못한 읽은 값 필드 이름 (`quantity`, `unit_price` 등). 서버가 아직 보내지 않는다.
   uncertain_fields?: string[]
 }
@@ -87,14 +85,23 @@ export function useInventory() {
   )
 }
 
-// 판독 결과에 없는 줄 추가 (US-04, `직원 확인 대기`에서만). 명세서에 적힌 값을 그대로 보낸다.
-// 서버 계약은 README 참고. 성공하면 갱신된 검수 건 전체를 돌려받는다.
+// 판독 결과에 없는 줄 추가 (US-04, `직원 확인 대기`에서만, 담당 직원만).
+// 서버는 등록된 상품만 받는다: 상품·수량(1 이상) 필수, 단위를 비우면 상품의 기준 단위.
+// 성공하면 갱신된 검수 건 전체를 돌려받고, 이력에 `직원이 추가한 줄`이 남는다.
 export type InspectionLineInput = {
-  name: string
-  product_id: number | null
-  quantity: number | null
+  product_id: number
+  quantity: number
   unit: string | null
-  unit_price: number | null
+}
+
+// 서버는 줄이 판독에서 왔는지 직원이 추가했는지 따로 보내지 않는다. 직원이 추가한 줄은
+// 판독 값이 상품 이름 말고 모두 비어 있으므로 그것으로 가린다 (판독이 이름 말고 아무것도
+// 못 읽은 줄도 여기에 걸리지만, 확정 가능 여부는 어차피 서버 check_count가 정한다).
+export function isStaffAddedLine(line: InspectionLine) {
+  const { quantity, unit, unit_price, amount } = line.read
+  return (
+    quantity === null && unit === null && unit_price === null && amount === null
+  )
 }
 
 export function addInspectionLine(id: number, input: InspectionLineInput) {
@@ -185,29 +192,44 @@ export function closeInspection(id: number) {
   return request<Inspection>(`/inspections/${id}/close`, { method: 'POST' })
 }
 
-// 변경 이력 (US-07). 응답은 `{ inspection_id, changes, reading_logs }`이고 화면은 changes만 쓴다
-// (판독 로그는 아래 `/reading-logs`로 따로 받는다).
-// - action: 무슨 일인지 (`판독`, `줄 수정`, `확정`, `확정 취소`, `재고 반영` 등)
-// - field: 바뀐 곳 (`status`, `line 3`, `line 3 quantity`, `inventory P-001`, `exception_reason` 등).
-//   예전 이력은 null이고 action에 예전 kind가 들어 있다
-// - old_value·new_value: 문자열. 숫자·객체는 JSON 문자열로 온다
+// 변경 이력 (US-07, 사장님만). 시간순 배열로 온다. 값은 JSON 객체(없으면 null)다.
+// kind와 값 모양 (백엔드 app/routers/inspections.py·app/services/reading.py):
+// - `판독 원본`: new { line_no, name, quantity, unit, unit_price, amount } — 판독 줄마다 한 건
+// - `직원 수정`: old/new { line_id, <칸>: 값 } — 줄의 한 칸이 바뀔 때마다 한 건
+// - `직원이 추가한 줄`: new { line_id, line_no, product_id, quantity, unit }
+// - `합계 확인`, `예외 사진 추가`: 값 모양이 정해져 있지 않아 그대로 보여 준다
+// - `직원 확정`: old { status }, new { status, reason }
+// - `재고 반영`: new { product_id, quantity } — 상품마다 한 건
+// - `approve`·`reject`·`cancel-confirmation`·`reinspect`·`close`: old { status }, new { status, reason }
+export type HistoryValue = Record<string, unknown> | null
 export type HistoryEntryRaw = {
   id: number
   changed_by: number | null
   changed_at: string
-  action: string
-  field: string | null
-  old_value: string | null
-  new_value: string | null
+  kind: string
+  old_value: HistoryValue
+  new_value: HistoryValue
 }
 
 export function useInspectionHistory(id: number | null) {
-  return useSWR(
-    id === null ? null : ['inspection-history', userKey(), id],
-    () =>
-      request<{ changes: HistoryEntryRaw[] }>(
-        `/inspections/${id}/history`,
-      ).then((data) => data.changes),
+  return useSWR(id === null ? null : ['inspection-history', userKey(), id], () =>
+    request<HistoryEntryRaw[]>(`/inspections/${id}/history`),
+  )
+}
+
+// 판독 정확도 (US-07 인수 조건, 사장님만). 서버가 판독 원본값과 지금 값을 비교해 계산한다.
+// 비율은 0~1이고, 줄이 없으면 null이다.
+export type InspectionMetrics = {
+  line_count: number
+  field_accuracy: Record<'품목' | '수량' | '단위' | '단가' | '금액', number | null>
+  corrected_line_ratio: number | null
+  added_line_ratio: number | null
+  upload_to_confirm_seconds: number | null
+}
+
+export function useInspectionMetrics(id: number | null) {
+  return useSWR(id === null ? null : ['inspection-metrics', userKey(), id], () =>
+    request<InspectionMetrics>(`/inspections/${id}/metrics`),
   )
 }
 

@@ -19,6 +19,7 @@ import {
 import { request } from '../api/client'
 import {
   addInspectionLine,
+  isStaffAddedLine,
   cancelConfirmation,
   confirmInspection,
   EXCEPTION_PHOTO_MAX_BYTES,
@@ -64,6 +65,7 @@ function ReadValue({
 }
 
 // 판독 결과에 없는 줄을 직원이 명세서를 보고 추가한다 (US-04 줄 누락).
+// 서버는 등록된 상품만 받으므로 우리 상품을 고르고 수량을 넣는다. 단위를 비우면 기준 단위.
 // 열 때마다 새로 마운트되어 입력값이 비워진다.
 function AddLineForm({
   products,
@@ -78,43 +80,32 @@ function AddLineForm({
   onAdd: (input: InspectionLineInput) => Promise<void>
   onClose: () => void
 }) {
-  const [name, setName] = useState('')
   const [product, setProduct] = useState('')
   const [quantity, setQuantity] = useState('')
   const [unit, setUnit] = useState('')
-  const [unitPrice, setUnitPrice] = useState('')
   const [error, setError] = useState('')
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const parsedQuantity = quantity.trim() === '' ? null : Number(quantity)
-    const parsedPrice = unitPrice.trim() === '' ? null : Number(unitPrice)
-    if (!name.trim()) {
-      setError('명세서에 적힌 품목명을 입력해 주세요.')
+    const parsedQuantity = Number(quantity)
+    if (product === '') {
+      setError('명세서 품목에 해당하는 우리 상품을 골라 주세요.')
       return
     }
     if (
-      parsedQuantity !== null &&
-      (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1)
+      quantity.trim() === '' ||
+      !Number.isSafeInteger(parsedQuantity) ||
+      parsedQuantity < 1
     ) {
-      setError('수량은 1 이상의 정수로 입력하거나 비워 주세요.')
-      return
-    }
-    if (
-      parsedPrice !== null &&
-      (!Number.isSafeInteger(parsedPrice) || parsedPrice < 0)
-    ) {
-      setError('단가는 0 이상의 정수(원)로 입력하거나 비워 주세요.')
+      setError('수량은 1 이상의 정수로 입력해 주세요.')
       return
     }
     setError('')
     try {
       await onAdd({
-        name: name.trim(),
-        product_id: product === '' ? null : Number(product),
+        product_id: Number(product),
         quantity: parsedQuantity,
         unit: unit.trim() || null,
-        unit_price: parsedPrice,
       })
       onClose()
     } catch (failure) {
@@ -131,33 +122,25 @@ function AddLineForm({
       <div>
         <h3 id="line-add-title">판독에 없는 줄 추가</h3>
         <p className="card-note">
-          명세서에 적힌 그대로 입력해 주세요. 추가한 줄은 변경 이력에 직원이
-          추가한 줄로 남아요.
+          명세서에 있는 품목을 우리 상품에서 골라 수량을 입력해 주세요. 상품
+          목록에 없으면 사장님께 상품 등록을 부탁해 주세요. 추가한 줄은 변경
+          이력에 직원이 추가한 줄로 남아요.
         </p>
       </div>
       <div className="field-grid">
         <div className="field">
-          <label htmlFor="line-add-name">
-            명세서 품목명 <span className="required">필수</span>
+          <label htmlFor="line-add-product">
+            우리 상품 <span className="required">필수</span>
           </label>
-          <input
-            id="line-add-name"
-            required
-            autoFocus
-            value={name}
-            disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="line-add-product">우리 상품</label>
           <select
             id="line-add-product"
+            required
+            autoFocus
             value={product}
             disabled={busy || !catalogAvailable}
             onChange={(event) => setProduct(event.target.value)}
           >
-            <option value="">상품 선택 안 함</option>
+            <option value="">상품을 골라 주세요</option>
             {products.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.product_code} · {item.name ?? '이름 없음'}
@@ -167,12 +150,15 @@ function AddLineForm({
           </select>
         </div>
         <div className="field">
-          <label htmlFor="line-add-quantity">수량</label>
+          <label htmlFor="line-add-quantity">
+            수량 <span className="required">필수</span>
+          </label>
           <input
             id="line-add-quantity"
             type="number"
             inputMode="numeric"
             enterKeyHint="next"
+            required
             min="1"
             step="1"
             value={quantity}
@@ -184,24 +170,11 @@ function AddLineForm({
           <label htmlFor="line-add-unit">단위</label>
           <input
             id="line-add-unit"
-            placeholder="예: 박스"
+            placeholder="비우면 상품의 기준 단위"
+            enterKeyHint="done"
             value={unit}
             disabled={busy}
             onChange={(event) => setUnit(event.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="line-add-price">단가 (원)</label>
-          <input
-            id="line-add-price"
-            type="number"
-            inputMode="numeric"
-            enterKeyHint="done"
-            min="0"
-            step="1"
-            value={unitPrice}
-            disabled={busy}
-            onChange={(event) => setUnitPrice(event.target.value)}
           />
         </div>
       </div>
@@ -219,7 +192,11 @@ function AddLineForm({
         >
           취소
         </button>
-        <button type="submit" className="button-primary" disabled={busy}>
+        <button
+          type="submit"
+          className="button-primary"
+          disabled={busy || !catalogAvailable}
+        >
           {busy ? '추가 중…' : '줄 추가'}
         </button>
       </div>
@@ -389,6 +366,7 @@ function ReviewDetail({
   function refreshOwnerViews() {
     void mutate(['inspections', userKey(), '사장 승인 대기'])
     void mutate(['inspection-history', userKey(), inspection.id])
+    void mutate(['inspection-metrics', userKey(), inspection.id])
   }
 
   async function confirm() {
@@ -659,7 +637,7 @@ function ReviewDetail({
                                 .join(', ')}
                             </small>
                           )}
-                          {line.source === 'staff' ? (
+                          {isStaffAddedLine(line) ? (
                             <Pill tone="accent" icon="plus">
                               직원이 추가한 줄
                             </Pill>
