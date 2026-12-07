@@ -20,7 +20,9 @@ curl -X POST "$API/auth/register-password" -H 'Content-Type: application/json' \
   -d '{"store_user_id": 2, "password": "<직원 비밀번호>"}'
 ```
 
-성공하면 `{"ok": true}`, 없는 사용자는 `404 USER_NOT_FOUND`입니다. 상품, 발주 작성·조회·승인·전달·취소, 명세서 업로드·판독 폴링, 입고 줄 수정·확정, 재고 조회는 `api/` 명세에 연결됩니다. 거래처는 서버에 `/suppliers`가 없어 목데이터를 메모리 저장소로 쓰는 시안입니다(아래 거래처 문단 참고). 달력·변경 이력·사장 승인/반려는 아직 실제 API가 없는 시안입니다.
+성공하면 `{"ok": true}`, 없는 사용자는 `404 USER_NOT_FOUND`입니다. 상품, 발주 작성·조회·승인·전달·취소, 발주 한도, 명세서 업로드·판독 폴링, 입고 줄 수정·추가·확정, 예외 사진, 사장 승인/반려, 변경 이력·판독 정확도, 재고 조회, 거래처 조회·추가·수정·삭제는 `api/` 명세에 연결됩니다. 입고 달력은 서버에 달력용 API가 없어 `src/mocks/sample.ts` 가상 데이터를 쓰는 시안입니다(발주·검수 데이터로 만들지는 정해야 함). 시작 화면의 지도·거래처 카드는 시안 UI이며, 거기 나오는 거래처 목록만 `/suppliers`에서 받습니다.
+
+주의: 백엔드 OCR은 기본이 데모 엔진이라, 사진·PDF를 올리면 늘 같은 가상 명세서 값(시드 상품)이 판독 결과로 나옵니다. 화면의 명세서 값은 실제 파일 내용이 아닙니다.
 
 ## 렌더링 전략
 
@@ -29,7 +31,7 @@ curl -X POST "$API/auth/register-password" -H 'Content-Type: application/json' \
 | `/login` | SSG | 계정 선택·비밀번호 로그인 화면. 로그인 상태면 원래 보려던 화면이나 역할별 첫 화면으로 이동 |
 | `/` | SSG + 클라이언트 상호작용 | 사장님 첫 화면. 빌드 시 홈 HTML 생성, 지도 드래그·팝오버는 hydration 후 동작 |
 | `/staff` | CSR | 직원 첫 화면(오늘 할 일). 휴대폰용 |
-| `/suppliers`, `/suppliers/[id]` | CSR·SWR 메모리 캐시 | 거래처 목데이터 조회(서버 없음). 동적 ID 직접 접근 지원 |
+| `/suppliers`, `/suppliers/[id]` | CSR·SWR 메모리 캐시 | 거래처 조회·관리(`/suppliers`). 동적 ID 직접 접근 지원 |
 | `/products`, `/orders` | 정적 화면 틀 + CSR·SWR 메모리 캐시 | 화면 이동은 백엔드 응답을 기다리지 않음. 재방문 시 기존 목록을 즉시 표시하고 백그라운드 갱신 |
 | `/upload`, `/inspection`, `/approval`, `/calendar`, `/history`, `/profile` | CSR (공통 프레임은 사전 렌더링) | 사진·브라우저 저장소·입력·스크롤 중심 화면은 클라이언트에서 로드 |
 
@@ -39,13 +41,13 @@ curl -X POST "$API/auth/register-password" -H 'Content-Type: application/json' \
 
 상품 목록은 전체 너비로 표시하며 등록 폼은 기본적으로 숨깁니다. 목록의 `상품 등록` 또는 상품 행의 `수정`을 누르면 목록 아래에 폼이 열리고, 저장·취소·닫기 시 다시 숨겨집니다.
 
-발주 한도는 샘플·로컬 저장 없이 서버를 사용합니다. 프런트엔드에서 사용하는 계약은 `GET/POST /purchase-order-limits`, `PATCH/DELETE /purchase-order-limits/{id}`이며, 항목은 `{ id, product, limit, unit }`, 생성·수정 본문은 `{ product, limit, unit }`입니다. GET은 배열, POST/PATCH는 저장된 항목, DELETE는 204를 반환해야 합니다. 로그인 토큰의 사용자 매장으로 구분합니다. 현재 배포 백엔드에는 이 API가 없어 조회 실패 시 0개로 표시하며, 저장·삭제 실패는 오류로 알리고 화면 데이터는 변경하지 않습니다. 실제 서버 저장을 사용하려면 백엔드에 이 계약 구현 및 배포가 필요합니다.
+발주 한도는 샘플·로컬 저장 없이 서버를 사용합니다. 프런트엔드에서 사용하는 계약은 `GET/POST /purchase-order-limits`, `PATCH/DELETE /purchase-order-limits/{id}`이며, 항목은 `{ id, product, limit, unit }`, 생성·수정 본문은 `{ product, limit, unit }`입니다. GET은 배열, POST/PATCH는 저장된 항목, DELETE는 204를 반환해야 합니다. 로그인 토큰의 사용자 매장으로 구분합니다. 조회에 실패하면 0개로 표시하며, 저장·삭제 실패는 오류로 알리고 화면 데이터는 변경하지 않습니다.
 
 발주 한도 경고(US-01 R7): 한 발주 안에서 같은 상품의 수량을 합쳐 한도와 비교합니다. 한도는 상품명과 단위가 상품의 이름·기준 단위와 모두 같을 때만 적용됩니다. 발주 작성 중에는 수량을 넣은 줄 아래에 경고하고, 발주 초안의 `승인`을 누르면 화면에서 아는 초과 상품·수량을 경고 창으로 먼저 보여 줍니다. 화면에서 초과를 찾지 못하면(한도 조회 실패 포함) `POST /purchase-orders/{id}/approve`를 본문 없이 보내고, 서버가 `error.code: QUANTITY_LIMIT_EXCEEDED`로 거절하면 서버 메시지와 함께 같은 경고 창을 띄웁니다. 경고 창에서 `확인했어요, 승인`을 누르면 `{ "acknowledge_quantity_limit": true }`를 보내 승인합니다.
 
 금액 한도(R7, 백엔드 `feat/r7-quantity-limit-and-amount-alert` 계약): 발주 작성의 `금액 한도` 칸(선택, 원)을 `POST /purchase-orders` 본문의 `amount_alert_threshold`로 보냅니다. 비우면 `null`이고, 값은 1 이상의 정수여야 합니다(아니면 서버가 `INVALID_AMOUNT_ALERT_THRESHOLD`로 거절). 발주 응답의 `amount_alert_threshold`는 발주 상세에 표시합니다. 검수 응답의 `final_amount`(확정하면 반영될 금액)가 한도를 넘으면 서버가 `amount_over_limit: true`·`all_match: false`로 예외 건으로 분류하며, 입고 확인·예외 승인 화면은 이를 `금액 한도 초과` 예외 종류로 표시하고 최종 금액·한도·초과 금액을 보여 줍니다(한도 값은 `GET /purchase-orders/{id}`에서 읽음). 두 필드를 보내지 않는 서버에서는 표시하지 않습니다.
 
-거래처는 PRD 5절·mvp-scope.md 밖의 시연용 화면이고 서버에 `/suppliers`가 없다(결정: 2026-12-01, 이슈 #49). `src/api/suppliers.ts`가 `src/mocks/sample.ts`의 `SUPPLIERS` 목데이터를 모듈 메모리 저장소로 들고 있으며, 조회·추가(`POST`)·수정(`PATCH`)·삭제(`DELETE`)를 서버 호출 없이 그 자리에서 처리한다. 필드는 `{ id, name, category, deliveryDays, orderCutoff, since }`이고 새로고침하면 초기 목데이터로 되돌아간다(영구 저장 아님). 실제 서버를 붙이기로 정하면 `api/suppliers.ts`만 `request()` 호출로 되돌리면 된다.
+거래처는 PRD 5절·mvp-scope.md 밖의 시연용 화면입니다. 이슈 #49(2026-12-01)에서 서버가 없어 목데이터로 되돌렸다가, 백엔드에 `/suppliers`가 추가되어 다시 연결했습니다. 계약은 `GET/POST /suppliers`, `PATCH/DELETE /suppliers/{id}`이고 GET은 내 매장 거래처 배열, POST/PATCH는 저장된 객체, DELETE는 204입니다. 이 API만 필드를 camelCase `{ id, name, category, deliveryDays, orderCutoff, since }`로 주고받습니다. `name` 말고는 비워 보내면 서버가 `null`로 저장하며 화면은 `미등록`으로 표시합니다. `since`는 날짜(`YYYY-MM-DD`)입니다. 목록은 매장 사용자 누구나, 등록·수정·삭제는 사장님만 할 수 있습니다(아니면 403).
 
 발주 작성의 `상품 추가`는 입력 행을 추가하고 `−`는 해당 행을 삭제합니다(최소 1행 유지). 등록 상품 ID와 1 이상의 정수 수량으로 저장합니다. API는 단위를 받지 않으므로 기준 단위 수량만 전송합니다. 승인·전달·취소 후 목록과 상태별 건수를 갱신하고, 전달 완료 시 새 검수 건을 조회합니다.
 
@@ -53,13 +55,13 @@ curl -X POST "$API/auth/register-password" -H 'Content-Type: application/json' \
 
 예외 사유·사진·직원 동작(US-04·US-06): 발주와 다른 건(`all_match`가 false)은 서버가 사유 없이 확정하지 않으므로, 입고 확인의 확정 카드에서 `예외 사유`를 필수로 받아 `POST /inspections/{id}/confirm`에 `{ reason }`으로 보냅니다. 예외 사진은 `직원 확인 대기`에서만 `POST /inspections/{id}/exception-photos`(`multipart/form-data`의 `file`, JPG·PNG·HEIC, 10MB 이하, 여러 장은 한 장씩 차례로)로 올리고, `GET /inspections/{id}/exception-photos`로 목록을, `GET /inspections/{id}/exception-photos/{photo_id}`로 원본을 받습니다. 원본은 `Authorization` 헤더가 필요해 직접 받아 임시 주소로 보여 주며, 브라우저가 그리지 못하는 HEIC는 파일 받기 링크로 대신합니다. 사진은 검수 건에 연결되어 예외 승인 화면에서 선택한 건의 사진만 보입니다. `사장 승인 대기` 건은 `확정 취소`(`POST /inspections/{id}/cancel-confirmation`), `반려` 건은 반려 사유와 함께 `재검수 시작`(`POST /inspections/{id}/reinspect`)을 보여 주며, 둘 다 `직원 확인 대기`로 돌아가고 지난 예외 사유를 이어서 고칠 수 있습니다. 서버가 이 두 동작을 직원 계정에게만 허용하므로 직원으로 로그인했을 때만 버튼을 보여 주고, 사장님에게는 직원 계정에서 할 수 있다는 안내를 보여 줍니다. 현재 백엔드 OCR은 데모 구현이므로 사진·PDF를 실제 판독하는 서비스와는 다릅니다.
 
-판독 줄 추가(US-04): 입고 확인의 `+ 판독에 없는 줄 추가`로 `직원 확인 대기` 건에 판독에서 빠진 줄을 직원이 명세서를 보고 추가합니다. 계약은 `POST /inspections/{id}/lines`이고 본문은 `{ name, product_id, quantity, unit, unit_price }`입니다. name은 필수이고 나머지는 null일 수 있으며, quantity는 1 이상, unit_price는 0 이상의 정수입니다. 응답은 갱신된 검수 건 전체입니다. 서버는 입력값을 판독값(`read`)과 확인값에 함께 저장하고, 그 줄에 `source: "staff"`를 붙이며, 변경 이력에 kind `직원 줄 추가`(new_value: `line_id, line_no, name, product_id, quantity, unit, unit_price`)를 남기는 것으로 가정합니다. 화면은 `source`가 `staff`인 줄과 이 이력을 "직원이 추가한 줄"로 표시합니다. 추가 폼이 열려 있으면 확정할 수 없습니다. 현재 배포 백엔드에는 이 경로가 없어 오류를 폼 안에 표시하고 입력을 유지합니다.
+판독 줄 추가(US-04): 입고 확인의 `+ 판독에 없는 줄 추가`로 `직원 확인 대기` 건에 판독에서 빠진 줄을 담당 직원이 추가합니다. 계약은 `POST /inspections/{id}/lines`이고 본문은 `{ product_id, quantity, unit }`입니다. 서버가 등록된 상품만 받으므로 폼에서 우리 상품(필수)을 고르고 수량(필수, 1 이상 정수)을 넣으며, 단위를 비우면 서버가 상품의 기준 단위를 씁니다. 상품 목록에 없는 품목은 사장님이 먼저 상품을 등록해야 합니다. 응답은 갱신된 검수 건 전체이고, 서버는 변경 이력에 kind `직원이 추가한 줄`(new_value: `line_id, line_no, product_id, quantity, unit`)을 남깁니다. 서버가 줄의 출처를 따로 보내지 않아, 판독 값(`read`)이 이름 말고 모두 비어 있는 줄을 직원이 추가한 줄로 보고 "직원이 추가한 줄"로 표시하며 '읽지 못했어요' 경고를 띄우지 않습니다(`isStaffAddedLine`). 추가 폼이 열려 있으면 확정할 수 없고, 저장에 실패하면 오류를 폼 안에 표시하고 입력을 유지합니다.
 
 불확실한 값·규칙 검증 실패 강조(US-03·US-04): 입고 확인 표의 `명세서 원본 값` 칸에서 판독값(`read`)을 보고 화면이 직접 고릅니다. 서버는 아직 이 정보를 보내지 않습니다. 불확실한 값은 줄의 선택 필드 `uncertain_fields`(읽은 값 필드 이름 배열, 예: `["quantity", "unit_price"]`. 서버가 보내면 사용)와 OCR이 읽지 못해 비어 있는 수량·단가·금액(직원이 추가한 줄 제외)이며, 주황 바탕 칸에 해당 값을 테두리로 짚고 "확인 필요 · 이유"를 적습니다. 수량이 불확실하면 `확인 수량` 칸도 강조합니다. 규칙 검증은 읽은 수량 × 단가 ≠ 금액만 검사하며, 빨강 바탕 칸에 "규칙 검증 실패 · 계산식"을 적습니다. 줄 금액 합 ≠ 합계(서버가 명세서 합계를 보내지 않음)와 OCR 글자에 없는 숫자(OCR 원문을 보내지 않음)는 아직 검사하지 않습니다. 강조는 알리기만 하고 확정을 막는 기준은 서버의 `check_count`입니다.
 
 판독 완료 알림(US-03): 서버 알림 API 없이 화면에서 처리합니다. 모든 화면에서 검수 목록을 조회해, `판독 중`이던 건이 `직원 확인 대기`가 되면 완료, `업로드 대기`로 돌아가면 실패 알림을 화면 아래에 띄우고 위쪽 바의 알림 목록에 남깁니다. 완료 알림은 `/inspection?id=검수ID`, 실패 알림은 `/upload?id=검수ID`로 이동하며 업로드 화면은 `?id`의 건을 선택합니다. 알림은 이 탭의 메모리에만 있어 새로고침하면 사라지고, 화면을 열기 전이나 탭이 닫혀 있을 때 끝난 판독은 알리지 못합니다. 이를 위해 어느 화면이든 열 때 검수 목록을 한 번 조회합니다.
 
-판독 정확도(US-07, 03 3-4 측정과 기록): 변경 이력 화면에서 고른 검수 건의 판독 정확도를 보여 줍니다. 서버가 지표를 보내지 않아 `GET /inspections/{id}/history`의 `changes`(`{ id, changed_by, changed_at, action, field, old_value, new_value }`, 값은 문자열이고 숫자·객체는 JSON 문자열)로 화면에서 계산합니다. 판독 줄은 `판독`·`line N` 기록 수, 직원이 고친 칸은 `줄 수정`·`line N 칸이름` 기록에서 그 칸의 첫 이전 값(판독이 채운 값)과 마지막 새 값이 다른 경우입니다(고쳤다가 되돌리면 맞은 것으로 봄). 필드별 정확도는 품목(`product_id`)·수량·단위만 계산합니다. 단가·금액은 직원이 고칠 수 없어 이력에 정답이 남지 않으므로 재지 않습니다. 직원이 고친 줄 비율(목표 10% 이하, 넘으면 강조), 행 누락률(`직원 줄 추가`·`line N` 기록 ÷ 전체 줄. 서버에 줄 추가가 아직 없어 지금은 0%), 업로드(`업로드`·`document`)부터 마지막 확정(`확정`·`status`)까지 걸린 시간을 함께 보여 줍니다. 명세서를 다시 올리면 그 뒤 판독부터 새로 세고, 확정 취소·재검수로 `직원 확인 대기`가 되면 확정 전(값이 바뀔 수 있음)으로 표시합니다. 판독 기록이 없는 건은 계산할 수 없다고 표시합니다.
+판독 정확도(US-07, 03 3-4 측정과 기록): 변경 이력 화면에서 고른 검수 건의 판독 정확도를 보여 줍니다. 서버가 `GET /inspections/{id}/metrics`로 계산한 `{ line_count, field_accuracy: { 품목, 수량, 단위, 단가, 금액 }, corrected_line_ratio, added_line_ratio, upload_to_confirm_seconds }`(비율은 0~1, 줄이 없으면 null)를 그대로 표시합니다. 서버는 판독 원본값(첫 품목 후보·읽은 수량·단위·단가·금액)과 지금 값을 줄마다 비교하고, 행 누락률은 `판독 원본` 이력에 없는 줄의 비율로 셉니다. 직원이 고친 줄 비율은 목표 10% 이하이며 넘으면 강조합니다. 업로드부터 마지막 `직원 확정`까지의 시간이 없으면 확정 전으로 표시합니다. 변경 기록 타임라인은 `GET /inspections/{id}/history`의 배열 `{ id, changed_by, changed_at, kind, old_value, new_value }`(값은 JSON 객체)를 kind별로 풀어 보여 줍니다(`판독 원본`·`직원 수정`·`직원이 추가한 줄`·`직원 확정`·`재고 반영`·`approve`·`reject`·`cancel-confirmation`·`reinspect`·`close` 등, 값 모양은 `src/api/inspections.ts`). `직원 수정`은 줄 id만 남기므로 검수 목록의 줄로 줄 번호를 찾습니다.
 
 입고 확인의 검수 선택은 다른 영역과 동일한 카드·제목·건수 칩·입력 테두리를 사용합니다. 키보드로 조작 가능한 기본 선택 목록을 유지하며, 목록을 불러오는 중이거나 검수 건이 없으면 선택을 비활성화합니다.
 
