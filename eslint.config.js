@@ -23,6 +23,13 @@ export default defineConfig([
       },
     },
   },
+  // 빌드 설정 파일은 Node에서 돌아간다 (process 등 Node 전역 사용)
+  {
+    files: ['next.config.js', 'eslint.config.js'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
   // 서식 규칙은 Prettier가 맡는다. ESLint 서식 규칙과 충돌하지 않게 마지막에 둔다.
   prettier,
 ])
