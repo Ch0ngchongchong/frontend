@@ -1885,6 +1885,44 @@ input {
   font-size: 16px;
 }
 
+/* 거래처 배송 요일(체크박스)·주문 마감(요일+시간) — 2026-12-08 구조화 */
+.weekday-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--space) * 1.5);
+}
+
+.weekday-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space) * 0.5);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.weekday-checkbox input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.order-cutoff-inputs {
+  display: flex;
+  gap: var(--space);
+}
+
+.order-cutoff-inputs select,
+.order-cutoff-inputs input {
+  min-height: var(--button-owner);
+  padding: 0 calc(var(--space) * 1.5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface-strong);
+}
+
 /* 버튼: 알약 모양, 사장님 화면 높이 56px, 한 화면에 primary는 1개 (DESIGN.md) */
 .button-primary,
 .button-secondary {

@@ -8,7 +8,7 @@ import {
 import { useNav } from '../components/nav.ts'
 import { Scene } from '../components/StoreMap.tsx'
 import { Icon } from '../components/ui.tsx'
-import { useSuppliers } from '../api/suppliers.ts'
+import { formatDeliveryWeekdays, useSuppliers } from '../api/suppliers.ts'
 
 // 시작 화면: 우리 가게와 거래처가 이어진 장면을 보여 주고,
 // 우리 가게를 누르면 옆에 카드가 열려 '우리 매장으로 가기'로 매장 화면에 들어간다.
@@ -100,8 +100,8 @@ function SupplierLink() {
                     <strong>{supplier.name}</strong>
                     <small>
                       {supplier.category || '분류 미등록'} ·{' '}
-                      {supplier.deliveryDays
-                        ? `${supplier.deliveryDays} 배송`
+                      {formatDeliveryWeekdays(supplier.deliveryWeekdays)
+                        ? `${formatDeliveryWeekdays(supplier.deliveryWeekdays)} 배송`
                         : '배송 요일 미등록'}
                     </small>
                   </span>

@@ -1,5 +1,9 @@
 import { useRouter } from 'next/router'
-import { useSuppliers } from '../api/suppliers'
+import {
+  formatDeliveryWeekdays,
+  formatOrderCutoff,
+  useSuppliers,
+} from '../api/suppliers'
 import { CardHead, Icon, PageHeader } from '../components/ui'
 import { useNav } from '../components/nav'
 
@@ -51,8 +55,14 @@ export default function SupplierPage() {
             {[
               ['거래처 이름', supplier.name],
               ['분류', supplier.category],
-              ['배송 요일', supplier.deliveryDays],
-              ['주문 마감', supplier.orderCutoff],
+              ['배송 요일', formatDeliveryWeekdays(supplier.deliveryWeekdays)],
+              [
+                '주문 마감',
+                formatOrderCutoff(
+                  supplier.orderCutoffWeekday,
+                  supplier.orderCutoffTime,
+                ),
+              ],
               ['거래 시작', supplier.since],
             ].map(([label, value]) => (
               <div key={label}>

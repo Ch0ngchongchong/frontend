@@ -3,32 +3,41 @@ import { useNav } from '../components/nav'
 import { CardHead, Icon, PageHeader } from '../components/ui'
 import {
   deleteSupplier,
+  formatDeliveryWeekdays,
   saveSupplier,
   useSuppliers,
+  WEEKDAYS,
   type Supplier,
-  type SupplierInput,
 } from '../api/suppliers'
 
-const emptyInput: SupplierInput = {
+// 폼 입력 상태. HTML 입력칸은 전부 문자열을 주고받으므로, 서버에 보낼 때(submit)
+// deliveryWeekdays는 배열 그대로, orderCutoffWeekday는 숫자로 바꾼다.
+type SupplierDraft = {
+  name: string
+  category: string
+  deliveryWeekdays: number[]
+  orderCutoffWeekday: string
+  orderCutoffTime: string
+  since: string
+}
+const emptyDraft: SupplierDraft = {
   name: '',
   category: '',
-  deliveryDays: '',
-  orderCutoff: '',
+  deliveryWeekdays: [],
+  orderCutoffWeekday: '',
+  orderCutoffTime: '',
   since: '',
 }
-const fields: { key: keyof SupplierInput; label: string }[] = [
+const fields: { key: 'name' | 'category'; label: string }[] = [
   { key: 'name', label: '거래처 이름' },
   { key: 'category', label: '분류' },
-  { key: 'deliveryDays', label: '배송 요일' },
-  { key: 'orderCutoff', label: '주문 마감' },
-  { key: 'since', label: '거래 시작일' },
 ]
 
 export default function SupplierList() {
   const nav = useNav()
   const suppliers = useSuppliers()
   const [editing, setEditing] = useState<Supplier | 'new' | null>(null)
-  const [draft, setDraft] = useState<SupplierInput>(emptyInput)
+  const [draft, setDraft] = useState<SupplierDraft>(emptyDraft)
   const [removing, setRemoving] = useState<Supplier | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -39,12 +48,16 @@ export default function SupplierList() {
     setEditing(supplier)
     setDraft(
       supplier === 'new'
-        ? emptyInput
+        ? emptyDraft
         : {
             name: supplier.name,
             category: supplier.category ?? '',
-            deliveryDays: supplier.deliveryDays ?? '',
-            orderCutoff: supplier.orderCutoff ?? '',
+            deliveryWeekdays: supplier.deliveryWeekdays ?? [],
+            orderCutoffWeekday:
+              supplier.orderCutoffWeekday == null
+                ? ''
+                : String(supplier.orderCutoffWeekday),
+            orderCutoffTime: supplier.orderCutoffTime ?? '',
             since: supplier.since ?? '',
           },
     )
@@ -59,12 +72,17 @@ export default function SupplierList() {
     setPending(true)
     setError('')
     try {
-      const saved = await saveSupplier(
-        editing === 'new' ? null : editing.id,
-        Object.fromEntries(
-          Object.entries(draft).map(([key, value]) => [key, value.trim()]),
-        ) as SupplierInput,
-      )
+      const saved = await saveSupplier(editing === 'new' ? null : editing.id, {
+        name: draft.name.trim(),
+        category: draft.category.trim(),
+        deliveryWeekdays: draft.deliveryWeekdays,
+        orderCutoffWeekday:
+          draft.orderCutoffWeekday === ''
+            ? null
+            : Number(draft.orderCutoffWeekday),
+        orderCutoffTime: draft.orderCutoffTime.trim(),
+        since: draft.since.trim(),
+      })
       await suppliers.mutate(
         (current) => [
           ...(current ?? []).filter(
@@ -168,7 +186,8 @@ export default function SupplierList() {
                   <strong>{supplier.name}</strong>
                   <small>
                     {supplier.category || '분류 미등록'} ·{' '}
-                    {supplier.deliveryDays || '배송 요일 미등록'}
+                    {formatDeliveryWeekdays(supplier.deliveryWeekdays) ||
+                      '배송 요일 미등록'}
                   </small>
                 </span>
                 <span className="chevron" aria-hidden="true">
@@ -224,7 +243,7 @@ export default function SupplierList() {
                   <input
                     id={`supplier-${key}`}
                     required={key === 'name'}
-                    type={key === 'since' ? 'date' : 'text'}
+                    type="text"
                     value={draft[key]}
                     disabled={pending}
                     onChange={(event) =>
@@ -236,6 +255,87 @@ export default function SupplierList() {
                   />
                 </div>
               ))}
+              <div className="field">
+                <label id="supplier-delivery-weekdays-label">배송 요일</label>
+                <div
+                  className="weekday-checkboxes"
+                  role="group"
+                  aria-labelledby="supplier-delivery-weekdays-label"
+                >
+                  {WEEKDAYS.map(({ value, label }) => (
+                    <label key={value} className="weekday-checkbox">
+                      <input
+                        type="checkbox"
+                        disabled={pending}
+                        checked={draft.deliveryWeekdays.includes(value)}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            deliveryWeekdays: event.target.checked
+                              ? [...current.deliveryWeekdays, value].sort(
+                                  (a, b) => a - b,
+                                )
+                              : current.deliveryWeekdays.filter(
+                                  (day) => day !== value,
+                                ),
+                          }))
+                        }
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="supplier-order-cutoff-weekday">주문 마감</label>
+                <div className="order-cutoff-inputs">
+                  <select
+                    id="supplier-order-cutoff-weekday"
+                    disabled={pending}
+                    value={draft.orderCutoffWeekday}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        orderCutoffWeekday: event.target.value,
+                      }))
+                    }
+                  >
+                    <option value="">요일 선택</option>
+                    {WEEKDAYS.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}요일
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="time"
+                    aria-label="주문 마감 시각"
+                    disabled={pending}
+                    value={draft.orderCutoffTime}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        orderCutoffTime: event.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="supplier-since">거래 시작일</label>
+                <input
+                  id="supplier-since"
+                  type="date"
+                  disabled={pending}
+                  value={draft.since}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      since: event.target.value,
+                    }))
+                  }
+                />
+              </div>
             </div>
             {error && (
               <p className="field-error" role="alert">
