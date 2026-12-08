@@ -581,31 +581,33 @@ export function Scene({
         })}
       </g>
 
-      {/* 길: 넓은 흰 띠 + 가는 회색 선 + 사각 마디 */}
-      {ROUTES.map((route, n) => (
-        <g key={n} fill="none" strokeLinejoin="round" strokeLinecap="round">
-          <path
-            d={pathOf(route.d)}
-            stroke="#FFFFFF"
-            strokeWidth="12"
-            opacity="0.9"
-          />
-          <path d={pathOf(route.d)} stroke={MUTED_LINE} strokeWidth="2.5" />
-          {nodesOf(route.d).map(([x, y], k) => (
-            <rect
-              key={k}
-              x={x - 5}
-              y={y - 5}
-              width="10"
-              height="10"
-              rx="2"
-              fill="#FFFFFF"
-              stroke={MUTED_LINE}
-              strokeWidth="1.5"
+      {/* 길: 넓은 흰 띠 + 가는 회색 선 + 사각 마디 — 실제 거래처가 있는 자리만 그린다 */}
+      {ROUTES.map((route, n) =>
+        !suppliers[n] ? null : (
+          <g key={n} fill="none" strokeLinejoin="round" strokeLinecap="round">
+            <path
+              d={pathOf(route.d)}
+              stroke="#FFFFFF"
+              strokeWidth="12"
+              opacity="0.9"
             />
-          ))}
-        </g>
-      ))}
+            <path d={pathOf(route.d)} stroke={MUTED_LINE} strokeWidth="2.5" />
+            {nodesOf(route.d).map(([x, y], k) => (
+              <rect
+                key={k}
+                x={x - 5}
+                y={y - 5}
+                width="10"
+                height="10"
+                rx="2"
+                fill="#FFFFFF"
+                stroke={MUTED_LINE}
+                strokeWidth="1.5"
+              />
+            ))}
+          </g>
+        ),
+      )}
 
       {/* 다른 가게(공급처) — 무채색, 뒤쪽부터 그린다 */}
       {supplierBuilding(0)}
@@ -613,11 +615,15 @@ export function Scene({
       <Crates i={16.5} j={5} />
       {supplierBuilding(2)}
 
-      {/* 위쪽 건물 앞, 우리 가게 뒤의 경로 */}
-      {ROUTES.slice(0, 2).map((route, n) => (
-        <RouteBot key={n} route={route} reduceMotion={reduceMotion} />
-      ))}
-      <RouteBot route={ROUTES[2]} reduceMotion={reduceMotion} />
+      {/* 위쪽 건물 앞, 우리 가게 뒤의 경로 — 실제 거래처가 있는 자리만 */}
+      {ROUTES.slice(0, 2).map((route, n) =>
+        !suppliers[n] ? null : (
+          <RouteBot key={n} route={route} reduceMotion={reduceMotion} />
+        ),
+      )}
+      {suppliers[2] && (
+        <RouteBot route={ROUTES[2]} reduceMotion={reduceMotion} />
+      )}
 
       {/* 우리 가게 */}
       <g
@@ -643,10 +649,12 @@ export function Scene({
         <StorePin pulse={interactive && !selected && !reduceMotion} />
       </g>
 
-      {/* 우리 가게 앞, 아래쪽 건물 뒤의 경로 */}
-      {ROUTES.slice(3).map((route, n) => (
-        <RouteBot key={n} route={route} reduceMotion={reduceMotion} />
-      ))}
+      {/* 우리 가게 앞, 아래쪽 건물 뒤의 경로 — 실제 거래처가 있는 자리만 */}
+      {ROUTES.slice(3).map((route, n) =>
+        !suppliers[n + 3] ? null : (
+          <RouteBot key={n} route={route} reduceMotion={reduceMotion} />
+        ),
+      )}
 
       {supplierBuilding(3)}
       <Crates i={3} j={8} />
@@ -691,6 +699,7 @@ export function Scene({
 
       {!reduceMotion &&
         ROUTES.map((route, n) => {
+          if (!suppliers[n]) return null
           const [x, y] = iso(...route.d[route.d.length - 1])
           return (
             <text
